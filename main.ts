@@ -12,10 +12,10 @@ import { brotliDecompressSync } from 'node:zlib';
 // compiler would otherwise run to the end.
 setFlagsFromString('--no-liftoff');
 
-const BUDGET = +(process.argv[2] ?? 27e6); // search nodes for the whole set (about 26 s on a 2016 laptop core)
+const BUDGET = +(process.argv[2] ?? 35e6); // search nodes for the whole set (about 32 s on a 2016 laptop core)
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-// A guard for much slower hardware only (here a run takes about 26 s of the 60): past 50 s, each cube left gets just
+// A guard for much slower hardware only (here a run takes about 32 s of the 60): past 50 s, each cube left gets just
 // its first solution. It never fires on time, so it never changes the output then.
 const t0 = Date.now();
 const late = () => Date.now() - t0 > 50e3;
