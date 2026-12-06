@@ -465,7 +465,7 @@ static void premoves(const Cube *y, u8 *q, int n, int k, int side) {
     for (int a = 0; a < 3; a++) {
       v->co[3 * a] = flip(&c), v->co[3 * a + 1] = slice(&c), v->co[3 * a + 2] = twist(&c);
       v->h[a] = T[idx(v->co[3 * a], v->co[3 * a + 1], v->co[3 * a + 2])];
-      conj(&c, &URF3, &URF3I, &c);
+      if (a < 2) conj(&c, &URF3, &URF3I, &c);
     }
     return;
   }
@@ -480,6 +480,8 @@ static void premoves(const Cube *y, u8 *q, int n, int k, int side) {
   }
 }
 
+static char KS[54];
+static int KB = -1; // the views in VW are those of cube KS, with tails of up to KB moves
 int KEEP = 2; // when the level reaches NT - KEEP, only the plain view of the cube runs (it alone completes the search)
 
 
@@ -491,8 +493,16 @@ int solve(const char *s, long long limit, int nt) {
   if (!parse(s)) return -1;
   for (int a = 0; a < 3; a++) for (int m = 0; m < 18; m++) MINV[a][MMAP[a][m]] = m;
   inverse(&START[0], &START[1]);
-  NV = 0;
-  for (int k = 0; k <= KMAX; k++) for (int side = 0; side < 2; side++) premoves(&START[side], 0, 0, k, side);
+  // The views, unless the last call built them for this cube already; from level NT - KEEP on, only the plain view
+  // runs, so a search carried on from there needs no tails.
+  int kmax = l0 >= nt - KEEP ? 0 : KMAX, same = KB >= kmax;
+  for (int i = 0; i < 54; i++) same &= KS[i] == s[i];
+  if (!same) {
+    NV = 0;
+    for (int k = 0; k <= kmax; k++) for (int side = 0; side < 2; side++) premoves(&START[side], 0, 0, k, side);
+    KB = kmax;
+    for (int i = 0; i < 54; i++) KS[i] = s[i];
+  }
   LIMIT = limit, NT = nt, BESTN = nt < 20 ? nt + 1 : -1;
   RES = nt < 20 ? RS[3] : -1;
   for (int lv = l0; lv <= NT; lv++) {
