@@ -15,6 +15,10 @@ setFlagsFromString('--no-liftoff');
 const BUDGET = +(process.argv[2] ?? 28e6); // search nodes for the whole set (about 21 s on a 2016 laptop core)
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+// A guard for much slower hardware only (here a run takes about 22 s of the 60): past 40 s, each cube left gets just
+// its first solution. It never fires on time, so it never changes the output then.
+const t0 = Date.now();
+const late = () => Date.now() - t0 > 40e3;
 
 // solve.wasm.br: solve.c built with zig cc (wasm32, -O3), then Brotli-compressed to keep the entry small.
 const wasm = new WebAssembly.Instance(new WebAssembly.Module(brotliDecompressSync(readFileSync(new URL('solve.wasm.br', import.meta.url)))));
@@ -28,21 +32,21 @@ type Job = { id: string; f: string; moves: number[]; stop: number[] };
 const run = (j: Job, nodes: number) => {
   new Uint8Array(W.memory.buffer, W.input(), 64).set(Buffer.from(j.f + '\0'));
   const nt = j.moves.length ? j.moves.length - 1 : 20;
-  new Int32Array(W.memory.buffer, W.stop(), 3).set(j.stop);
+  new Int32Array(W.memory.buffer, W.stop(), 40).set(j.stop);
   const n = W.run(Math.floor(nodes), nt);
   left -= W.used();
   if (n > 0 && n <= nt) j.moves = [...new Int32Array(W.memory.buffer, W.best(), n)];
-  j.stop = [...new Int32Array(W.memory.buffer, W.stop(), 3)];
+  j.stop = [...new Int32Array(W.memory.buffer, W.stop(), 40)];
 };
 // First pass: 0.7 of an even share of what is left (a cube that finishes early, at a proven optimum, passes its
 // rest on). Then the rest goes, a share at a time, to the longest solution whose search has not finished.
 const share = (0.7 * BUDGET) / ids.length;
 const jobs: Job[] = ids.map((id, k) => {
-  const j = { id, f: readFileSync(join(I, id, 'cube.txt'), 'utf8').trim().slice(0, 54), moves: [], stop: [0, 0, 0] };
-  run(j, (0.7 * left) / (ids.length - k));
+  const j = { id, f: readFileSync(join(I, id, 'cube.txt'), 'utf8').trim().slice(0, 54), moves: [], stop: new Array(40).fill(0) };
+  run(j, late() ? 0 : (0.7 * left) / (ids.length - k));
   return j;
 });
-for (let j; left >= 1000 && (j = jobs.filter((j) => j.stop[0] >= 0).sort((a, b) => b.moves.length - a.moves.length)[0]); )
+for (let j; left >= 1000 && !late() && (j = jobs.filter((j) => j.stop[0] >= 0).sort((a, b) => b.moves.length - a.moves.length)[0]); )
   run(j, Math.min(share, left));
 for (const { id, moves } of jobs) {
   mkdirSync(join(O, id), { recursive: true });

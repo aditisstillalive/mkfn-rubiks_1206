@@ -19,6 +19,7 @@ static int SYINV[16], MMAP[3][18];
 static u16 TWM[NTW][18], FLM[2048][18], SLM[495][18], TWC[NTW][16], STAB[NCLS];
 static u32 FSC[495 * 2048], REP[NCLS];
 static u8 T[NCLS * NTW + 8] __attribute__((aligned(8)));
+typedef unsigned long long __attribute__((may_alias)) u64a; // for reading T eight entries at a time
 // Phase 2 (inside <U,D,R2,L2,F2,B2>): corner permutation, UD-edge permutation and slice permutation, the 10 moves G1.
 static const u8 G1[10] = {0, 1, 2, 9, 10, 11, 4, 7, 13, 16};
 static u16 CPM[40320][18], EPM[40320][10];
@@ -220,7 +221,7 @@ void init(void) {
   for (int d = 0; d < 9; d++)
     for (u32 i = 0; i < NCLS * NTW; i++) {
       // Eight unreached entries at once (until the last levels nearly every entry is unreached).
-      if (!(i & 7) && ((unsigned long long *)T)[i >> 3] == ~0ull) { i += 7; continue; }
+      if (!(i & 7) && ((const u64a *)T)[i >> 3] == ~0ull) { i += 7; continue; }
       if (T[i] != d) continue;
       u32 r = REP[i / NTW];
       int fl = r % 2048, sl = r / 2048, tw = i % NTW;
@@ -243,6 +244,12 @@ static int PA, PL, NT, BESTN, QK, NV, KMAX = 3;
 static int SOL[32], P2S[32], BEST[32], MINV[3][18];
 static long long NODES, LIMIT;
 static int CO[32][9], HB[32][3], HV[32][18][3];
+// Where a search stopped (level, view, axis, depth, then the moves to that node), so a later call can carry it on
+// from that node; RS[0] = -1 when it ran to the end.
+int RS[40];
+// RES: the depth of the node a search carried on is stopped at, while the search replays the path RP to it.
+static int RES = -1;
+#define RP (RS + 4)
 typedef struct { Cube y; int co[9], h[3]; u8 q[4], k, side; } View;
 #define MAXV 8000
 static View VW[MAXV];
@@ -308,7 +315,12 @@ static void leaf(int last) {
 // distance by at most one, so a child whose parent's bound plus one already passes skips the table and inherits it.
 static int dfs(int g, int last) {
   if (PL + QK > NT) return 0;
-  if (++NODES > LIMIT && BESTN >= 0) return -1;
+  if (g == RES) RES = -1;
+  if (++NODES > LIMIT && BESTN >= 0) {
+    RS[3] = g;
+    for (int i = 0; i < g; i++) RS[4 + i] = SOL[i];
+    return -1;
+  }
   int *p = CO[g], *hb = HB[g], left = NT - QK - g, pl = PL - g;
   if (pl == 0) {
     const int *q = p + 3 * PA;
@@ -335,6 +347,11 @@ static int dfs(int g, int last) {
   }
   for (int i = 0; i < n; i++) {
     int m = ms[i], *c = CO[g + 1];
+    // Carrying a search on: skip the children before the path to the node it stopped at.
+    if (g < RES) {
+      if (m < RP[g]) continue;
+      if (m > RP[g]) RES = -1;
+    }
     for (int a = 0; a < 3; a++) {
       int x = MMAP[a][m];
       c[3 * a] = FLM[p[3 * a]][x], c[3 * a + 1] = SLM[p[3 * a + 1]][x], c[3 * a + 2] = TWM[p[3 * a + 2]][x];
@@ -413,8 +430,6 @@ static void premoves(const Cube *y, u8 *q, int n, int k, int side) {
 
 int KEEP = 2; // when the level reaches NT - KEEP, only the plain view of the cube runs (it alone completes the search)
 
-// Where a search stopped (level, view, axis), so a later call can carry it on; RS[0] = -1 when it ran to the end.
-int RS[3];
 
 // Solves the cube named by facelets s within `limit` nodes; returns the length of BEST, or -1 when none was found.
 // A call with nt < 20 carries on a search that stopped at RS, with a solution of nt + 1 moves already in hand.
@@ -427,6 +442,7 @@ int solve(const char *s, long long limit, int nt) {
   NV = 0;
   for (int k = 0; k <= KMAX; k++) for (int side = 0; side < 2; side++) premoves(&START[side], 0, 0, k, side);
   LIMIT = limit, NT = nt, BESTN = nt < 20 ? nt + 1 : -1;
+  RES = nt < 20 ? RS[3] : -1;
   for (int lv = l0; lv <= NT; lv++) {
     for (int i = lv == l0 ? i0 : 0; i < NV; i++) {
       CV = &VW[i], QK = CV->k, PL = lv - QK;
@@ -440,6 +456,7 @@ int solve(const char *s, long long limit, int nt) {
         for (int j = 0; j < 9; j++) CO[0][j] = CV->co[j];
         for (int a = 0; a < 3; a++) HB[0][a] = CV->h[a];
         if (dfs(0, -1) < 0) { RS[0] = lv, RS[1] = i, RS[2] = PA; return BESTN; }
+        RES = -1;
       }
     }
 #ifdef NATIVE
@@ -454,9 +471,9 @@ int solve(const char *s, long long limit, int nt) {
 char IN[64];
 char *input(void) { return IN; }
 int *best(void) { return BEST; }
-int run(int limit, int nt) { return solve(IN, limit, nt); }
+int run(double limit, int nt) { return solve(IN, (long long)limit, nt); }
 int *stop(void) { return RS; }
-int used(void) { return (int)NODES; }
+double used(void) { return (double)NODES; }
 
 #ifdef NATIVE
 #include <time.h>
@@ -471,7 +488,7 @@ int main(int argc, char **argv) {
   long long lim = argc > 1 ? atoll(argv[1]) : 1LL << 40;
   double base = getenv("BASE") ? atof(getenv("BASE")) : 1;
   static char s[10][64];
-  int Ls[10], ns[10], rs[10][3], m, cnt = 0, diff[9] = {0};
+  int Ls[10], ns[10], rs[10][40], m, cnt = 0, diff[9] = {0};
   long long tot = 0;
   double pts = 0;
   for (;;) {
@@ -480,7 +497,7 @@ int main(int argc, char **argv) {
     long long left = lim * m;
     for (int j = 0; j < m; j++) {
       ns[j] = solve(s[j], (long long)(base * left / (m - j)), 20), left -= NODES, tot += NODES;
-      for (int t = 0; t < 3; t++) rs[j][t] = RS[t];
+      for (int t = 0; t < 40; t++) rs[j][t] = RS[t];
     }
     for (;;) {
       int j = -1;
@@ -488,9 +505,9 @@ int main(int argc, char **argv) {
       if (j < 0 || left < 1000) break;
       long long b = base < 1 ? (long long)(base * lim) : left;
       if (b > left) b = left;
-      for (int t = 0; t < 3; t++) RS[t] = rs[j][t];
+      for (int t = 0; t < 40; t++) RS[t] = rs[j][t];
       ns[j] = solve(s[j], b, ns[j] - 1), left -= NODES, tot += NODES;
-      for (int t = 0; t < 3; t++) rs[j][t] = RS[t];
+      for (int t = 0; t < 40; t++) rs[j][t] = RS[t];
     }
     for (int j = 0; j < m; j++) {
       int n = ns[j], L = Ls[j];
