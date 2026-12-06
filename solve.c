@@ -18,38 +18,11 @@ static Cube MV[18], SY[16], URF3, URF3I;
 static int SYINV[16], MMAP[3][18];
 static u16 TWM[NTW][18], FLM[2048][18], SLM[495][18], TWC[NTW][16], STAB[NCLS];
 static u32 FSC[495 * 2048], REP[NCLS];
-#ifdef SMALL
-static u8 T[1];
-// Phase-1 bound from three small tables, cache-resident: twist x slice, flip x slice, twist x flip.
-static u8 PTS[NTW * 495], PFS[2048 * 495], PTF[NTW * 2048];
-static void bfsPair(u8 *P, int n1, int n2, const u16 *M1, const u16 *M2) {
-  for (int i = 0; i < n1 * n2; i++) P[i] = 255;
-  P[0] = 0;
-  for (int d = 0, more = 1; more; d++) {
-    more = 0;
-    for (int i = 0; i < n1 * n2; i++) {
-      if (P[i] != d) continue;
-      for (int m = 0; m < 18; m++) {
-        int j = M1[i / n2 * 18 + m] * n2 + M2[i % n2 * 18 + m];
-        if (P[j] == 255) P[j] = d + 1, more = 1;
-      }
-    }
-  }
-}
-static inline int H(int f, int s, int t) {
-  int a = PTS[t * 495 + s], b = PFS[f * 495 + s], c = PTF[t * 2048 + f];
-  if (b > a) a = b;
-  return c > a ? c : a;
-}
-#else
 static u8 T[NCLS * NTW + 8] __attribute__((aligned(8)));
-#endif
 // Phase 2 (inside <U,D,R2,L2,F2,B2>): corner permutation, UD-edge permutation and slice permutation, the 10 moves G1.
 static const u8 G1[10] = {0, 1, 2, 9, 10, 11, 4, 7, 13, 16};
 static u16 CPM[40320][18], EPM[40320][10];
 static u8 SPM[24][10], P2C[40320 * 24], P2E[40320 * 24];
-static u8 MC[18][4], ME[18][4];
-static u16 M2S[4096], W3[8] = {729, 243, 81, 27, 9, 3, 1, 0}, W2[12] = {1024, 512, 256, 128, 64, 32, 16, 8, 4, 2, 1, 0};
 
 // The six clockwise face turns U R F D L B (cubie permutations and orientation changes, Kociemba's numbering), then
 // the symmetry generators: 120 degrees about URF-DBL, 180 about F-B, 90 about U-D, and the L-R mirror.
@@ -170,11 +143,6 @@ static inline u32 idx(int fl, int sl, int tw) {
   u32 v = FSC[sl * 2048 + fl];
   return (v >> 4) * NTW + TWC[tw][v & 15];
 }
-#ifdef SMALL
-#define HX H
-#else
-#define HX(f, s, t) T[idx(f, s, t)]
-#endif
 
 void init(void) {
   Cube c, d;
@@ -229,20 +197,6 @@ void init(void) {
     for (int k = 0; k < 10; k++) mul(&c, &MV[G1[k]], &d), SPM[i][k] = rank(d.ep + 8, 4);
   }
   bfs2(P2C, 0), bfs2(P2E, 1);
-  for (int m = 0; m < 18; m++) {
-    int a = 0, b = 0;
-    for (int i = 0; i < 8; i++) if (MV[m].cp[i] != i) MC[m][a++] = i;
-    for (int i = 0; i < 12; i++) if (MV[m].ep[i] != i) ME[m][b++] = i;
-  }
-  for (int mk = 0; mk < 4096; mk++) {
-    int a = 0, x = 0;
-    for (int j = 11; j >= 0; j--) if (mk >> j & 1) a += Cnk(11 - j, x + 1), x++;
-    M2S[mk] = a;
-  }
-#ifdef SMALL
-  bfsPair(PTS, NTW, 495, TWM[0], SLM[0]), bfsPair(PFS, 2048, 495, FLM[0], SLM[0]), bfsPair(PTF, NTW, 2048, TWM[0], FLM[0]);
-  return;
-#endif
   // Symmetry classes of flip x slice.
   for (u32 i = 0; i < 495 * 2048; i++) FSC[i] = ~0u;
   u32 n = 0;
@@ -279,37 +233,25 @@ void init(void) {
 }
 
 // ---------------------------------------------------------------- search
-// A view is a side (the cube, or its inverse, whose solutions reversed and inverted solve the cube) and an axis
-// (the cube conjugated by URF3^axis). Phase 1 takes the view's axis to G1 in exactly PL moves; every view's phase-1
-// distance (all three axes, and of the inverse through ST) bounds the whole remaining length NT - g, so trying every
-// PL up to NT is a complete search, and each solution found lowers NT.
-static Cube START[2];
-static int PA, PL, NT, BESTN;
-static int SOL[32], P2S[32], BEST[32];
-static long long NODES, LIMIT, N2;
-static int CO[32][9];
-// Per depth and axis view: the cube itself (X) and its inverse's twist, flip and slice-position mask, kept up to date
-// from the 4 corners and 4 edges a move touches (the inverse's digit for a cubie is read where the cubie sits).
-typedef struct { Cube x[3]; int ti[3], fi[3], mk[3]; } Side;
-static Side ST[32];
-static int TT[32][18][3], FT[32][18][3], MT[32][18][3];
-static int HB[32][6], HV[32][18][6];
-int INV = 1;
-static int INVM(int m) { return 3 * (m / 3) + 2 - m % 3; }
-static int MINV[3][18];
-
 // A view: a side (0: the cube X; 1: its inverse, whose solutions reversed and inverted solve X) and a premove tail Q
-// of k moves. Two-phase on Q*Y (Q, then Y) finds a solution A B of it; then Y A B Q = 1, so the found solution ends
-// with Q and its G1 run B (phase 2) may sit k moves before the end. Everything the search starts from is kept here.
-typedef struct { Cube y; int co[9], h[6]; Side st; u8 q[8], k, side; } View;
-#define MAXV 100000
+// of k moves. Two-phase on Q*Y (Q, then Y) finds solutions A B of it; then Y A B Q = 1, so the solution found ends
+// with Q, and its G1 run B (phase 2) may sit up to k moves before the end. Phase 1 takes one axis of the view to G1
+// in exactly PL moves; the phase-1 distance in all three axes bounds the whole remaining length, so running every
+// level (premoves plus phase-1 moves) up to NT completes the search, and each solution found lowers NT.
+static Cube START[2];
+static int PA, PL, NT, BESTN, QK, NV, KMAX = 3;
+static int SOL[32], P2S[32], BEST[32], MINV[3][18];
+static long long NODES, LIMIT;
+static int CO[32][9], HB[32][3], HV[32][18][3];
+typedef struct { Cube y; int co[9], h[3]; u8 q[4], k, side; } View;
+#define MAXV 8000
 static View VW[MAXV];
-static int NV, QK, KMAX = 3;
 static const View *CV;
+static int INVM(int m) { return 3 * (m / 3) + 2 - m % 3; }
 
 static int p2(int cp, int ep, int sp, int g, int left, int last) {
   if (left == 0) return cp == 0 && ep == 0 && sp == 0;
-  NODES++, N2++;
+  NODES++;
   for (int k = 0; k < 10; k++) {
     int m = G1[k], f = m / 3;
     if (f == last || f + 3 == last) continue;
@@ -321,7 +263,6 @@ static int p2(int cp, int ep, int sp, int g, int left, int last) {
   return 0;
 }
 
-// Phase 2 from a phase-1 leaf; records a solution and lowers NT when it finds one within NT moves.
 // Merges neighbours on one face (also across a move on the opposite face, which commutes) until none are left.
 static int simplify(int *s, int n) {
   for (int i = 0; i + 1 < n; i++) {
@@ -362,12 +303,13 @@ static void leaf(int last) {
   }
 }
 
-// CO[g]: flip, slice, twist after g moves in each axis view; ST[g]: the cube and its inverse's coordinates in each view. Children are checked
-// one view at a time so the table reads of all children are in flight together.
+// CO[g]: flip, slice, twist after g moves in each axis; HB[g]: bounds on their phase-1 distances. Children are
+// checked one axis at a time so the table reads of all children are in flight together. A move changes a phase-1
+// distance by at most one, so a child whose parent's bound plus one already passes skips the table and inherits it.
 static int dfs(int g, int last) {
   if (PL + QK > NT) return 0;
   if (++NODES > LIMIT && BESTN >= 0) return -1;
-  int *p = CO[g], left = NT - QK - g, pl = PL - g;
+  int *p = CO[g], *hb = HB[g], left = NT - QK - g, pl = PL - g;
   if (pl == 0) {
     const int *q = p + 3 * PA;
     if (q[0] | q[1] | q[2]) return 0;
@@ -382,49 +324,13 @@ static int dfs(int g, int last) {
   int ms[18], ci[18], n = 0, k;
   u32 v[18];
   for (int m = 0; m < 18; m++) if (m / 3 != last && m / 3 + 3 != last) ci[n] = n, ms[n++] = m;
-  // A move changes a phase-1 distance by at most one: a child whose parent's bound plus one already passes skips
-  // the table and inherits that bound.
-  int *hb = HB[g];
   for (int a = 0; a < 3; a++) {
     const int *q = p + 3 * a;
     int b = a == PA ? pl : left;
     if (hb[a] + 1 < b) { for (int i = 0; i < n; i++) HV[g][ci[i]][a] = hb[a] + 1; continue; }
-#ifdef SMALL
-    for (int i = 0; i < n; i++) { int m = MMAP[a][ms[i]]; v[i] = H(FLM[q[0]][m], SLM[q[1]][m], TWM[q[2]][m]); }
-#else
     for (int i = 0; i < n; i++) { int m = MMAP[a][ms[i]]; v[i] = FSC[SLM[q[1]][m] * 2048 + FLM[q[0]][m]]; }
     for (int i = 0; i < n; i++) { int m = MMAP[a][ms[i]]; v[i] = T[(v[i] >> 4) * NTW + TWC[TWM[q[2]][m]][v[i] & 15]]; }
-#endif
     for (int i = k = 0; i < n; i++) if (v[i] < b) HV[g][ci[i]][a] = v[i], ms[k] = ms[i], ci[k++] = ci[i];
-    n = k;
-  }
-  Side *s = &ST[g];
-  if (INV) for (int w = 0; w < 3; w++) {
-    const Cube *x = &s->x[w];
-    int look = hb[3 + w] + 1 >= left;
-    for (int i = 0; i < n; i++) {
-      int m = MMAP[w][ms[i]], t = s->ti[w], f = s->fi[w], mk = s->mk[w];
-      const Cube *mv = &MV[m];
-      for (int j = 0; j < 4; j++) {
-        int a = MC[m][j], src = mv->cp[a], c = x->cp[src], o = x->co[src];
-        t += W3[c] * ((3 - (o + mv->co[a]) % 3) % 3 - (3 - o) % 3);
-        a = ME[m][j], src = mv->ep[a], c = x->ep[src];
-        f += W2[c] * mv->eo[a] * (1 - 2 * x->eo[src]);
-        if (src >= 8) mk ^= 1 << c;
-        if (a >= 8) mk ^= 1 << c;
-      }
-      TT[g][ci[i]][w] = t, FT[g][ci[i]][w] = f, MT[g][ci[i]][w] = mk;
-#ifdef SMALL
-      if (look) v[i] = H(f, M2S[mk], t);
-#else
-      if (look) v[i] = FSC[M2S[mk] * 2048 + f];
-#endif
-    }
-    if (!look) { for (int i = 0; i < n; i++) HV[g][ci[i]][3 + w] = hb[3 + w] + 1; continue; }
-#ifndef SMALL
-    for (int i = 0; i < n; i++) v[i] = T[(v[i] >> 4) * NTW + TWC[TT[g][ci[i]][w]][v[i] & 15]];
-#endif
-    for (int i = k = 0; i < n; i++) if (v[i] < left) HV[g][ci[i]][3 + w] = v[i], ms[k] = ms[i], ci[k++] = ci[i];
     n = k;
   }
   for (int i = 0; i < n; i++) {
@@ -432,21 +338,8 @@ static int dfs(int g, int last) {
     for (int a = 0; a < 3; a++) {
       int x = MMAP[a][m];
       c[3 * a] = FLM[p[3 * a]][x], c[3 * a + 1] = SLM[p[3 * a + 1]][x], c[3 * a + 2] = TWM[p[3 * a + 2]][x];
+      HB[g + 1][a] = HV[g][ci[i]][a];
     }
-    if (INV) for (int w = 0; w < 3; w++) {
-      Side *u = &ST[g + 1];
-      const Cube *mv = &MV[MMAP[w][m]];
-      Cube *y = &u->x[w];
-      *y = s->x[w];
-      for (int j = 0; j < 4; j++) {
-        int a = MC[MMAP[w][m]][j];
-        y->cp[a] = s->x[w].cp[mv->cp[a]], y->co[a] = (s->x[w].co[mv->cp[a]] + mv->co[a]) % 3;
-        a = ME[MMAP[w][m]][j];
-        y->ep[a] = s->x[w].ep[mv->ep[a]], y->eo[a] = s->x[w].eo[mv->ep[a]] ^ mv->eo[a];
-      }
-      u->ti[w] = TT[g][ci[i]][w], u->fi[w] = FT[g][ci[i]][w], u->mk[w] = MT[g][ci[i]][w];
-    }
-    for (int a = 0; a < 6; a++) HB[g + 1][a] = HV[g][ci[i]][a];
     SOL[g] = m;
     if (dfs(g + 1, m / 3) < 0) return -1;
   }
@@ -492,29 +385,24 @@ static void inverse(const Cube *c, Cube *y) {
   for (int i = 0; i < 12; i++) y->ep[c->ep[i]] = i, y->eo[c->ep[i]] = c->eo[i];
 }
 
-int KEEP = 2; // when the level reaches NT - KEEP, only the plain view of the cube runs (it alone completes the search)
-
-static void addView(const Cube *y, const u8 *q, int k, int side) {
-  View *v = &VW[NV++];
-  Cube c = *y, z;
-  v->y = c, v->k = k, v->side = side;
-  for (int i = 0; i < k; i++) v->q[i] = q[i];
-  for (int a = 0; a < 3; a++) {
-    v->co[3 * a] = flip(&c), v->co[3 * a + 1] = slice(&c), v->co[3 * a + 2] = twist(&c);
-    inverse(&c, &z);
-    Side *s = &v->st;
-    s->x[a] = c, s->ti[a] = twist(&z), s->fi[a] = flip(&z), s->mk[a] = 0;
-    for (int i = 8; i < 12; i++) s->mk[a] |= 1 << c.ep[i];
-    v->h[a] = HX(flip(&c), slice(&c), twist(&c)), v->h[3 + a] = HX(flip(&z), slice(&z), twist(&z));
-    conj(&c, &URF3, &URF3I, &c);
-  }
-}
 // Every premove tail of exactly k moves (in solution order, q[0] first), applied in front of y.
 static void premoves(const Cube *y, u8 *q, int n, int k, int side) {
-  if (n == k) { addView(y, q, k, side); return; }
+  if (n == k) {
+    if (NV == MAXV) return;
+    View *v = &VW[NV++];
+    Cube c = *y;
+    v->y = c, v->k = k, v->side = side;
+    for (int i = 0; i < k; i++) v->q[i] = q[i];
+    for (int a = 0; a < 3; a++) {
+      v->co[3 * a] = flip(&c), v->co[3 * a + 1] = slice(&c), v->co[3 * a + 2] = twist(&c);
+      v->h[a] = T[idx(v->co[3 * a], v->co[3 * a + 1], v->co[3 * a + 2])];
+      conj(&c, &URF3, &URF3I, &c);
+    }
+    return;
+  }
   for (int m = 0; m < 18; m++) {
     if (n && (q[0] / 3 == m / 3 || q[0] / 3 + 3 == m / 3)) continue;
-    u8 r[8];
+    u8 r[4];
     Cube z;
     r[0] = m;
     for (int i = 0; i < n; i++) r[i + 1] = q[i];
@@ -523,8 +411,9 @@ static void premoves(const Cube *y, u8 *q, int n, int k, int side) {
   }
 }
 
+int KEEP = 2; // when the level reaches NT - KEEP, only the plain view of the cube runs (it alone completes the search)
+
 // Solves the cube named by facelets s within `limit` nodes; returns the length of BEST, or -1 when none was found.
-// Level by level (moves before the G1 run: premoves plus phase 1), every view runs its phase 1 in every axis.
 int solve(const char *s, long long limit) {
   if (!parse(s)) return -1;
   for (int a = 0; a < 3; a++) for (int m = 0; m < 18; m++) MINV[a][MMAP[a][m]] = m;
@@ -536,14 +425,14 @@ int solve(const char *s, long long limit) {
     for (int i = 0; i < NV; i++) {
       CV = &VW[i], QK = CV->k, PL = lv - QK;
       if (PL < 0 || lv > NT || (i && lv >= NT - KEEP)) break;
-      int hm = 0;
-      for (int a = 0; a < 6; a++) if (CV->h[a] > hm) hm = CV->h[a];
+      int hm = CV->h[0];
+      if (CV->h[1] > hm) hm = CV->h[1];
+      if (CV->h[2] > hm) hm = CV->h[2];
       if (hm > NT - QK) continue;
       for (PA = 0; PA < 3; PA++) {
         if (CV->h[PA] > PL || (i == 0 && PA && lv >= NT - KEEP)) continue;
         for (int j = 0; j < 9; j++) CO[0][j] = CV->co[j];
-        ST[0] = CV->st;
-        for (int a = 0; a < 6; a++) HB[0][a] = CV->h[a];
+        for (int a = 0; a < 3; a++) HB[0][a] = CV->h[a];
         if (dfs(0, -1) < 0) return BESTN;
       }
     }
@@ -562,29 +451,24 @@ int run(int limit) { return solve(IN, limit); }
 int used(void) { return (int)NODES; }
 
 #ifdef NATIVE
-#include <string.h>
 #include <time.h>
-#include <stdlib.h>
 int main(int argc, char **argv) {
   clock_t t0 = clock();
-  if (getenv("NOINV")) INV = 0;
   if (getenv("KEEP")) KEEP = atoi(getenv("KEEP"));
   if (getenv("KMAX")) KMAX = atoi(getenv("KMAX"));
   init();
   fprintf(stderr, "init %.2fs\n", (double)(clock() - t0) / CLOCKS_PER_SEC);
   long long lim = argc > 1 ? atoll(argv[1]) : 1LL << 40;
   char s[64];
-  int L;
+  int L, cnt = 0, diff[9] = {0};
   long long tot = 0;
-  int diff[9] = {0};
   double pts = 0;
-  int cnt = 0;
   while (scanf("%54s %d", s, &L) == 2) {
     clock_t t1 = clock();
     int n = solve(s, lim);
     double dt = (double)(clock() - t1) / CLOCKS_PER_SEC;
     tot += NODES;
-    printf("%s L=%d n=%d nodes=%lld p2=%lld %.2fs :", s, L, n, NODES, N2, dt); N2 = 0;
+    printf("%s L=%d n=%d nodes=%lld %.2fs :", s, L, n, NODES, dt);
     for (int i = 0; i < n; i++) printf(" %c%s", "URFDLB"[BEST[i] / 3], (const char *[]){"", "2", "'"}[BEST[i] % 3]);
     printf("\n");
     fflush(stdout);
