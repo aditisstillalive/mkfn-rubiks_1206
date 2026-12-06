@@ -449,7 +449,8 @@ int solve(const char *s, long long limit, int nt) {
   return BESTN;
 }
 
-// The WASM interface: main.ts writes the facelets to IN, calls run(budget) and reads BEST and NODES.
+// The WASM interface: main.ts writes the facelets to IN (and, to carry a search on, RS), calls run(budget, nt) and
+// reads BEST, NODES and RS.
 char IN[64];
 char *input(void) { return IN; }
 int *best(void) { return BEST; }
