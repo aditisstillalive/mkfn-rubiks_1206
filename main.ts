@@ -5,8 +5,13 @@
 // so both executions write the same bytes.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setFlagsFromString } from 'node:v8';
 
-const BUDGET = +(process.argv[2] ?? 24e6); // search nodes for the whole set (about 21 s on a 2016 laptop core)
+// Compile the WASM with the optimising tier from the start: the table build is one long call, which V8's baseline
+// compiler would otherwise run to the end.
+setFlagsFromString('--no-liftoff');
+
+const BUDGET = +(process.argv[2] ?? 28e6); // search nodes for the whole set (about 21 s on a 2016 laptop core)
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
