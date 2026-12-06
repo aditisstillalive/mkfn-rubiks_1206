@@ -12,13 +12,13 @@ import { brotliDecompressSync } from 'node:zlib';
 // compiler would otherwise run to the end.
 setFlagsFromString('--no-liftoff');
 
-const BUDGET = +(process.argv[2] ?? 28e6); // search nodes for the whole set (about 21 s on a 2016 laptop core)
+const BUDGET = +(process.argv[2] ?? 40e6); // search nodes for the whole set (about 30 s on a 2016 laptop core)
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-// A guard for much slower hardware only (here a run takes about 22 s of the 60): past 40 s, each cube left gets just
+// A guard for much slower hardware only (here a run takes about 30 s of the 60): past 50 s, each cube left gets just
 // its first solution. It never fires on time, so it never changes the output then.
 const t0 = Date.now();
-const late = () => Date.now() - t0 > 40e3;
+const late = () => Date.now() - t0 > 50e3;
 
 // solve.wasm.br: solve.c built with zig cc (wasm32, -O3), then Brotli-compressed to keep the entry small.
 const wasm = new WebAssembly.Instance(new WebAssembly.Module(brotliDecompressSync(readFileSync(new URL('solve.wasm.br', import.meta.url)))));
