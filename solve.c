@@ -368,7 +368,8 @@ static int dfs(int g, int last) {
   int ms[18], ci[18], n = 0, k;
   u32 v[18];
   for (int m = 0; m < 18; m++) if (m / 3 != last && m / 3 + 3 != last) ci[n] = n, ms[n++] = m;
-  for (int a = 0; a < 3; a++) {
+  for (int t = 0; t < 3; t++) {
+    int a = t ? t - 1 < PA ? t - 1 : t : PA; // the phase axis first: its bound is the tightest
     const int *q = p + 3 * a;
     int b = a == PA ? pl : left;
     if (hb[a] + 1 < b) { for (int i = 0; i < n; i++) HV[g][ci[i]][a] = hb[a] + 1; continue; }
