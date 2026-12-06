@@ -282,7 +282,7 @@ static Cube START[2];
 static int PA, PL, NT, BESTN, QK, NV, KMAX = 3;
 static int SOL[32], P2S[32], BEST[32], MINV[3][18];
 static long long NODES, LIMIT;
-static int CO[32][9], HB[32][3], HV[32][18][3], CPG[32], CTON = 1;
+static int CO[32][9], HB[32][3], HV[32][18][3], CPG[32], CTL = 9;
 // Where a search stopped (level, view, axis, depth, then the moves to that node), so a later call can carry it on
 // from that node; RS[0] = -1 when it ran to the end.
 int RS[40];
@@ -386,7 +386,7 @@ static int dfs(int g, int last) {
   }
   // The corners bound the whole remaining length too (they are at most 11 moves from solved). Their permutation is
   // followed only below the first node where that can prune (CPG[g] = -1 above it).
-  if (CTON && left <= 11) {
+  if (left <= CTL) {
     if (CPG[g] < 0) {
       CPG[g] = CPG[0];
       for (int i = 0; i < g; i++) CPG[g] = CPM[CPG[g]][SOL[i]];
@@ -398,7 +398,7 @@ static int dfs(int g, int last) {
   }
   for (int i = 0; i < n; i++) {
     int m = ms[i], *c = CO[g + 1];
-    CPG[g + 1] = left <= 11 ? CPM[CPG[g]][m] : -1;
+    CPG[g + 1] = left <= CTL ? CPM[CPG[g]][m] : -1;
     // Carrying a search on: skip the children before the path to the node it stopped at.
     if (g < RES) {
       if (m < RP[g]) continue;
@@ -534,7 +534,7 @@ int main(int argc, char **argv) {
   clock_t t0 = clock();
   if (getenv("KEEP")) KEEP = atoi(getenv("KEEP"));
   if (getenv("KMAX")) KMAX = atoi(getenv("KMAX"));
-  if (getenv("NOCT")) CTON = 0;
+  if (getenv("CTL")) CTL = atoi(getenv("CTL"));
   init();
   fprintf(stderr, "init %.2fs\n", (double)(clock() - t0) / CLOCKS_PER_SEC);
   // Budget per cube (argv[1]); cubes run in sets of 10 as main.ts runs them: a first pass of BASE times the share,
