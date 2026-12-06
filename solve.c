@@ -512,6 +512,9 @@ int solve(const char *s, long long limit, int nt) {
         for (int j = 0; j < 9; j++) CO[0][j] = CV->co[j];
         CPG[0] = rank(CV->y.cp, 8);
         for (int a = 0; a < 3; a++) HB[0][a] = CV->h[a];
+        // The path replay belongs to the search that stopped, at (l0, i0, a0) only: that one may be skipped now (a
+        // lower NT), and then no other search may replay it.
+        if (lv != l0 || i != i0 || PA != a0) RES = -1;
         if (dfs(0, -1) < 0) { RS[0] = lv, RS[1] = i, RS[2] = PA; return BESTN; }
         RES = -1;
       }
