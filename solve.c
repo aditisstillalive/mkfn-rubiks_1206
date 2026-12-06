@@ -413,27 +413,33 @@ static void premoves(const Cube *y, u8 *q, int n, int k, int side) {
 
 int KEEP = 2; // when the level reaches NT - KEEP, only the plain view of the cube runs (it alone completes the search)
 
+// Where a search stopped (level, view, axis), so a later call can carry it on; RS[0] = -1 when it ran to the end.
+int RS[3];
+
 // Solves the cube named by facelets s within `limit` nodes; returns the length of BEST, or -1 when none was found.
-int solve(const char *s, long long limit) {
+// A call with nt < 20 carries on a search that stopped at RS, with a solution of nt + 1 moves already in hand.
+int solve(const char *s, long long limit, int nt) {
+  int l0 = nt < 20 ? RS[0] : 0, i0 = nt < 20 ? RS[1] : 0, a0 = nt < 20 ? RS[2] : 0;
+  NODES = 0, RS[0] = -1;
   if (!parse(s)) return -1;
   for (int a = 0; a < 3; a++) for (int m = 0; m < 18; m++) MINV[a][MMAP[a][m]] = m;
   inverse(&START[0], &START[1]);
   NV = 0;
   for (int k = 0; k <= KMAX; k++) for (int side = 0; side < 2; side++) premoves(&START[side], 0, 0, k, side);
-  NODES = 0, LIMIT = limit, NT = 20, BESTN = -1;
-  for (int lv = 0; lv <= NT; lv++) {
-    for (int i = 0; i < NV; i++) {
+  LIMIT = limit, NT = nt, BESTN = nt < 20 ? nt + 1 : -1;
+  for (int lv = l0; lv <= NT; lv++) {
+    for (int i = lv == l0 ? i0 : 0; i < NV; i++) {
       CV = &VW[i], QK = CV->k, PL = lv - QK;
       if (PL < 0 || lv > NT || (i && lv >= NT - KEEP)) break;
       int hm = CV->h[0];
       if (CV->h[1] > hm) hm = CV->h[1];
       if (CV->h[2] > hm) hm = CV->h[2];
       if (hm > NT - QK) continue;
-      for (PA = 0; PA < 3; PA++) {
+      for (PA = lv == l0 && i == i0 ? a0 : 0; PA < 3; PA++) {
         if (CV->h[PA] > PL || (i == 0 && PA && lv >= NT - KEEP)) continue;
         for (int j = 0; j < 9; j++) CO[0][j] = CV->co[j];
         for (int a = 0; a < 3; a++) HB[0][a] = CV->h[a];
-        if (dfs(0, -1) < 0) return BESTN;
+        if (dfs(0, -1) < 0) { RS[0] = lv, RS[1] = i, RS[2] = PA; return BESTN; }
       }
     }
 #ifdef NATIVE
@@ -447,7 +453,8 @@ int solve(const char *s, long long limit) {
 char IN[64];
 char *input(void) { return IN; }
 int *best(void) { return BEST; }
-int run(int limit) { return solve(IN, limit); }
+int run(int limit, int nt) { return solve(IN, limit, nt); }
+int *stop(void) { return RS; }
 int used(void) { return (int)NODES; }
 
 #ifdef NATIVE
@@ -458,27 +465,42 @@ int main(int argc, char **argv) {
   if (getenv("KMAX")) KMAX = atoi(getenv("KMAX"));
   init();
   fprintf(stderr, "init %.2fs\n", (double)(clock() - t0) / CLOCKS_PER_SEC);
+  // Budget per cube (argv[1]); cubes run in sets of 10 as main.ts runs them: a first pass of BASE times the share,
+  // then the rest goes, a share at a time, to the longest unfinished solution (main.ts's policy).
   long long lim = argc > 1 ? atoll(argv[1]) : 1LL << 40;
-  char s[64];
-  int L, cnt = 0, diff[9] = {0};
+  double base = getenv("BASE") ? atof(getenv("BASE")) : 1;
+  static char s[10][64];
+  int Ls[10], ns[10], rs[10][3], m, cnt = 0, diff[9] = {0};
   long long tot = 0;
   double pts = 0;
-  while (scanf("%54s %d", s, &L) == 2) {
-    clock_t t1 = clock();
-    int n = solve(s, lim);
-    double dt = (double)(clock() - t1) / CLOCKS_PER_SEC;
-    tot += NODES;
-    printf("%s L=%d n=%d nodes=%lld %.2fs :", s, L, n, NODES, dt);
-    for (int i = 0; i < n; i++) printf(" %c%s", "URFDLB"[BEST[i] / 3], (const char *[]){"", "2", "'"}[BEST[i] % 3]);
-    printf("\n");
-    fflush(stdout);
-    if (n >= 0) {
+  for (;;) {
+    for (m = 0; m < 10 && scanf("%54s %d", s[m], &Ls[m]) == 2; m++) {}
+    if (!m) break;
+    long long left = lim * m;
+    for (int j = 0; j < m; j++) {
+      ns[j] = solve(s[j], (long long)(base * left / (m - j)), 20), left -= NODES, tot += NODES;
+      for (int t = 0; t < 3; t++) rs[j][t] = RS[t];
+    }
+    for (;;) {
+      int j = -1;
+      for (int t = 0; t < m; t++) if (rs[t][0] >= 0 && (j < 0 || ns[t] > ns[j])) j = t;
+      if (j < 0 || left < 1000) break;
+      long long b = base < 1 ? (long long)(base * lim) : left;
+      if (b > left) b = left;
+      for (int t = 0; t < 3; t++) RS[t] = rs[j][t];
+      ns[j] = solve(s[j], b, ns[j] - 1), left -= NODES, tot += NODES;
+      for (int t = 0; t < 3; t++) rs[j][t] = RS[t];
+    }
+    for (int j = 0; j < m; j++) {
+      int n = ns[j], L = Ls[j];
+      printf("%s L=%d n=%d\n", s[j], L, n);
       int k = n - L + 4;
       diff[k < 0 ? 0 : k > 8 ? 8 : k]++;
       double r = (double)(L - 2) / n;
       pts += 200 + 800 * (r > 1 ? 1 : r * r);
+      cnt++;
     }
-    cnt++;
+    fflush(stdout);
   }
   fprintf(stderr, "total nodes %lld; mean points %.1f; n-L from -4..+4: %d %d %d %d %d %d %d %d %d\n", tot, pts / cnt,
           diff[0], diff[1], diff[2], diff[3], diff[4], diff[5], diff[6], diff[7], diff[8]);
