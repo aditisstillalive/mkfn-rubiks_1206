@@ -20,7 +20,7 @@ const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const t0 = Date.now();
 const late = () => Date.now() - t0 > 50e3;
 
-// solve.wasm.br: solve.c built with zig cc (wasm32, -O3), then Brotli-compressed to keep the entry small.
+// solve.wasm.br: solve.c built with zig cc (wasm32, -Os), then Brotli-compressed to keep the entry small.
 const wasm = new WebAssembly.Instance(new WebAssembly.Module(brotliDecompressSync(readFileSync(new URL('solve.wasm.br', import.meta.url)))));
 const W = wasm.exports as any;
 W.init();

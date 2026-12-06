@@ -1,11 +1,7 @@
-// Optimal Rubik's Cube solver core: IDA* in the half-turn metric, pruned by the exact phase-1 distance (to
-// <U,D,R2,L2,F2,B2>) in all three axes at once, from one table over flip x UD-slice x twist reduced by the 16
-// symmetries that keep the UD axis (64,430 classes x 2,187 twists, one byte each). Built to WASM for main.ts;
-// `cc -O2 -DNATIVE solve.c` gives a command-line build for experiments.
-#ifdef NATIVE
-#include <stdio.h>
-#include <stdlib.h>
-#endif
+// Rubik's Cube solver core for main.ts: a two-phase search (half-turn metric) over the cube and its inverse with
+// premove tails, every phase-1 distance (flip x UD-slice x twist, symmetry-reduced, all three axes) and the corner
+// distance bounding the whole solution. Build: zig cc --target=wasm32-freestanding -Os -nostdlib -fno-builtin
+// -Wl,--no-entry -Wl,--export=init,run,input,best,used,stop -Wl,--initial-memory=201326592; then Brotli.
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -342,9 +338,6 @@ static void leaf(int last) {
     n = simplify(s, n);
     for (int i = 0; i < n; i++) BEST[i] = CV->side ? INVM(s[n - 1 - i]) : s[i];
     BESTN = n, NT = n - 1;
-#ifdef NATIVE
-    if (getenv("TRACE")) fprintf(stderr, "  found %d = %d + %d + %d (side %d axis %d) at %lld nodes\n", n, PL, d, QK, CV->side, PA, NODES);
-#endif
     return;
   }
 }
@@ -522,9 +515,6 @@ int solve(const char *s, long long limit, int nt) {
         RES = -1;
       }
     }
-#ifdef NATIVE
-    if (getenv("TRACE")) fprintf(stderr, "    level %d NT=%d nodes=%lld\n", lv, NT, NODES);
-#endif
   }
   return BESTN;
 }
@@ -538,53 +528,3 @@ int run(double limit, int nt) { return solve(IN, (long long)limit, nt); }
 int *stop(void) { return RS; }
 double used(void) { return (double)NODES; }
 
-#ifdef NATIVE
-#include <time.h>
-int main(int argc, char **argv) {
-  clock_t t0 = clock();
-  if (getenv("KEEP")) KEEP = atoi(getenv("KEEP"));
-  if (getenv("KMAX")) KMAX = atoi(getenv("KMAX"));
-  if (getenv("CTL")) CTL = atoi(getenv("CTL"));
-  init();
-  fprintf(stderr, "init %.2fs\n", (double)(clock() - t0) / CLOCKS_PER_SEC);
-  // Budget per cube (argv[1]); cubes run in sets of 10 as main.ts runs them: a first pass of BASE times the share,
-  // then the rest goes, a share at a time, to the longest unfinished solution (main.ts's policy).
-  long long lim = argc > 1 ? atoll(argv[1]) : 1LL << 40;
-  double base = getenv("BASE") ? atof(getenv("BASE")) : 1;
-  static char s[10][64];
-  int Ls[10], ns[10], rs[10][40], m, cnt = 0, diff[9] = {0};
-  long long tot = 0;
-  double pts = 0;
-  for (;;) {
-    for (m = 0; m < 10 && scanf("%54s %d", s[m], &Ls[m]) == 2; m++) {}
-    if (!m) break;
-    long long left = lim * m;
-    for (int j = 0; j < m; j++) {
-      ns[j] = solve(s[j], (long long)(base * left / (m - j)), 20), left -= NODES, tot += NODES;
-      for (int t = 0; t < 40; t++) rs[j][t] = RS[t];
-    }
-    for (;;) {
-      int j = -1;
-      for (int t = 0; t < m; t++) if (rs[t][0] >= 0 && (j < 0 || ns[t] > ns[j])) j = t;
-      if (j < 0 || left < 1000) break;
-      long long b = base < 1 ? (long long)(base * lim) : left;
-      if (b > left) b = left;
-      for (int t = 0; t < 40; t++) RS[t] = rs[j][t];
-      ns[j] = solve(s[j], b, ns[j] - 1), left -= NODES, tot += NODES;
-      for (int t = 0; t < 40; t++) rs[j][t] = RS[t];
-    }
-    for (int j = 0; j < m; j++) {
-      int n = ns[j], L = Ls[j];
-      printf("%s L=%d n=%d\n", s[j], L, n);
-      int k = n - L + 4;
-      diff[k < 0 ? 0 : k > 8 ? 8 : k]++;
-      double r = (double)(L - 2) / n;
-      pts += 200 + 800 * (r > 1 ? 1 : r * r);
-      cnt++;
-    }
-    fflush(stdout);
-  }
-  fprintf(stderr, "total nodes %lld; mean points %.1f; n-L from -4..+4: %d %d %d %d %d %d %d %d %d\n", tot, pts / cnt,
-          diff[0], diff[1], diff[2], diff[3], diff[4], diff[5], diff[6], diff[7], diff[8]);
-}
-#endif
