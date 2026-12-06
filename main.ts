@@ -1,14 +1,28 @@
-// A valid entry that solves nothing: an empty move string for every cube, in the stated format and worth no points.
-// The cube's notation (the facelet string of cube.txt and the 18 moves) is generator/subject/cube.mjs's header in the
-// kit, and the checker replays your moves with that file. Local run on the practice set:
-//   mkdir -p out && MAKEFUN_INPUT_DIR=practice/input MAKEFUN_OUTPUT_DIR=out node starter/main.ts
+// Rubik's Cube solver for make.fun's rubiks-cube-solver-01 (Node 22, no dependencies): reads /input/<id>/cube.txt and
+// writes the shortest half-turn-metric solution it finds to /output/<id>/solution.txt. The search runs in solve.wasm,
+// built from solve.c (a two-phase search over six views with every view's phase-1 distance bounding the whole
+// solution, so it ends at a proven optimum when its budget lets it). The budget counts search nodes, never the clock,
+// so both executions write the same bytes.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+const BUDGET = +(process.argv[2] ?? 16e6); // search nodes for the whole set (about 25 s on a 2016 laptop core)
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-for (const id of readdirSync(I).sort()) {
-  readFileSync(join(I, id, 'cube.txt'), 'utf8');
+
+const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(new URL('solve.wasm', import.meta.url))));
+const W = wasm.exports as any;
+W.init();
+
+const ids = readdirSync(I).filter((d) => /^i\d+$/.test(d)).sort();
+let left = BUDGET;
+ids.forEach((id, k) => {
+  const facelets = readFileSync(join(I, id, 'cube.txt'), 'utf8').trim().slice(0, 54);
+  new Uint8Array(W.memory.buffer, W.input(), 64).set(Buffer.from(facelets + '\0'));
+  // An even share of what is left, so a cube that finishes early (a proven optimum) passes its rest on.
+  const n = W.run(Math.floor(left / (ids.length - k)));
+  left -= W.used();
+  const moves = n > 0 ? [...new Int32Array(W.memory.buffer, W.best(), n)] : [];
   mkdirSync(join(O, id), { recursive: true });
-  writeFileSync(join(O, id, 'solution.txt'), '\n');
-}
+  writeFileSync(join(O, id, 'solution.txt'), moves.map((m) => 'URFDLB'[(m / 3) | 0] + ['', '2', "'"][m % 3]).join(' ') + '\n');
+});
