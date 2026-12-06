@@ -6,6 +6,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setFlagsFromString } from 'node:v8';
+import { brotliDecompressSync } from 'node:zlib';
 
 // Compile the WASM with the optimising tier from the start: the table build is one long call, which V8's baseline
 // compiler would otherwise run to the end.
@@ -15,7 +16,8 @@ const BUDGET = +(process.argv[2] ?? 28e6); // search nodes for the whole set (ab
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(new URL('solve.wasm', import.meta.url))));
+// solve.wasm.br: solve.c built with zig cc (wasm32, -O3), then Brotli-compressed to keep the entry small.
+const wasm = new WebAssembly.Instance(new WebAssembly.Module(brotliDecompressSync(readFileSync(new URL('solve.wasm.br', import.meta.url)))));
 const W = wasm.exports as any;
 W.init();
 
