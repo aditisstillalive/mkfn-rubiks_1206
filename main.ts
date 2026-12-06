@@ -6,7 +6,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const BUDGET = +(process.argv[2] ?? 16e6); // search nodes for the whole set (about 25 s on a 2016 laptop core)
+const BUDGET = +(process.argv[2] ?? 12e6); // search nodes for the whole set (about 20 s on a 2016 laptop core)
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
