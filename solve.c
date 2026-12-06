@@ -140,6 +140,16 @@ static void mark(u32 c, int t, int d) {
   row[t] = d;
   for (u32 m = STAB[c], s = 0; m; m >>= 1, s++) if (m & 1) row[TWC[t][s]] = d;
 }
+// Corner permutation x twist, reduced by the same 16 symmetries: CPC maps a permutation to class<<4|sym, CT holds
+// the exact distance of every class x twist (at most 11), a bound on the whole remaining solution.
+#define NCC 2768
+static u16 CPC[40320], CREP[NCC], CSTAB[NCC];
+static u8 CT[NCC * NTW];
+static void cmark(u32 c, int t, int d) {
+  u8 *row = CT + c * NTW;
+  row[t] = d;
+  for (u32 m = CSTAB[c], s = 0; m; m >>= 1, s++) if (m & 1) row[TWC[t][s]] = d;
+}
 static inline u32 idx(int fl, int sl, int tw) {
   u32 v = FSC[sl * 2048 + fl];
   return (v >> 4) * NTW + TWC[tw][v & 15];
@@ -231,6 +241,35 @@ void init(void) {
       for (int m = 0; m < 18; m++) if (T[j[m]] == 255) mark(j[m] / NTW, j[m] % NTW, d + 1);
     }
   for (u32 i = 0; i < NCLS * NTW; i++) if (T[i] == 255) T[i] = 10;
+  // Corners: symmetry classes of the corner permutation, then exact distances of class x twist (all 18 moves).
+  for (int i = 0; i < 40320; i++) CPC[i] = 0xFFFF;
+  n = 0;
+  for (int i = 0; i < 40320; i++) {
+    if (CPC[i] != 0xFFFF) continue;
+    ident(&c);
+    unrank(i, 8, c.cp, 0);
+    CREP[n] = i;
+    for (int s = 0; s < 16; s++) {
+      conj(&c, &SY[s], &SY[SYINV[s]], &d);
+      int j = rank(d.cp, 8);
+      if (CPC[j] == 0xFFFF) CPC[j] = n << 4 | SYINV[s];
+      if (j == i) CSTAB[n] |= 1 << s;
+    }
+    n++;
+  }
+  for (u32 i = 0; i < NCC * NTW; i++) CT[i] = 255;
+  cmark(CPC[0] >> 4, 0, 0);
+  for (int d = 0, more = 1; more; d++) {
+    more = 0;
+    for (u32 i = 0; i < NCC * NTW; i++) {
+      if (CT[i] != d) continue;
+      int r = CREP[i / NTW], tw = i % NTW;
+      for (int m = 0; m < 18; m++) {
+        u32 v = CPC[CPM[r][m]], j = (v >> 4) * NTW + TWC[TWM[tw][m]][v & 15];
+        if (CT[j] == 255) cmark(v >> 4, j % NTW, d + 1), more = 1;
+      }
+    }
+  }
 }
 
 // ---------------------------------------------------------------- search
@@ -243,7 +282,7 @@ static Cube START[2];
 static int PA, PL, NT, BESTN, QK, NV, KMAX = 3;
 static int SOL[32], P2S[32], BEST[32], MINV[3][18];
 static long long NODES, LIMIT;
-static int CO[32][9], HB[32][3], HV[32][18][3];
+static int CO[32][9], HB[32][3], HV[32][18][3], CPG[32], CTON = 1;
 // Where a search stopped (level, view, axis, depth, then the moves to that node), so a later call can carry it on
 // from that node; RS[0] = -1 when it ran to the end.
 int RS[40];
@@ -345,8 +384,16 @@ static int dfs(int g, int last) {
     for (int i = k = 0; i < n; i++) if (v[i] < b) HV[g][ci[i]][a] = v[i], ms[k] = ms[i], ci[k++] = ci[i];
     n = k;
   }
+  // The corners bound the whole remaining length too (they are at most 11 moves from solved).
+  if (CTON && left <= 11) {
+    for (int i = 0; i < n; i++) v[i] = CPC[CPM[CPG[g]][ms[i]]];
+    for (int i = 0; i < n; i++) v[i] = CT[(v[i] >> 4) * NTW + TWC[TWM[p[2]][ms[i]]][v[i] & 15]];
+    for (int i = k = 0; i < n; i++) if (v[i] < left) ms[k] = ms[i], ci[k++] = ci[i];
+    n = k;
+  }
   for (int i = 0; i < n; i++) {
     int m = ms[i], *c = CO[g + 1];
+    CPG[g + 1] = CPM[CPG[g]][m];
     // Carrying a search on: skip the children before the path to the node it stopped at.
     if (g < RES) {
       if (m < RP[g]) continue;
@@ -454,6 +501,7 @@ int solve(const char *s, long long limit, int nt) {
       for (PA = lv == l0 && i == i0 ? a0 : 0; PA < 3; PA++) {
         if (CV->h[PA] > PL || (i == 0 && PA && lv >= NT - KEEP)) continue;
         for (int j = 0; j < 9; j++) CO[0][j] = CV->co[j];
+        CPG[0] = rank(CV->y.cp, 8);
         for (int a = 0; a < 3; a++) HB[0][a] = CV->h[a];
         if (dfs(0, -1) < 0) { RS[0] = lv, RS[1] = i, RS[2] = PA; return BESTN; }
         RES = -1;
@@ -481,6 +529,7 @@ int main(int argc, char **argv) {
   clock_t t0 = clock();
   if (getenv("KEEP")) KEEP = atoi(getenv("KEEP"));
   if (getenv("KMAX")) KMAX = atoi(getenv("KMAX"));
+  if (getenv("NOCT")) CTON = 0;
   init();
   fprintf(stderr, "init %.2fs\n", (double)(clock() - t0) / CLOCKS_PER_SEC);
   // Budget per cube (argv[1]); cubes run in sets of 10 as main.ts runs them: a first pass of BASE times the share,
