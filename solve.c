@@ -384,8 +384,13 @@ static int dfs(int g, int last) {
     for (int i = k = 0; i < n; i++) if (v[i] < b) HV[g][ci[i]][a] = v[i], ms[k] = ms[i], ci[k++] = ci[i];
     n = k;
   }
-  // The corners bound the whole remaining length too (they are at most 11 moves from solved).
+  // The corners bound the whole remaining length too (they are at most 11 moves from solved). Their permutation is
+  // followed only below the first node where that can prune (CPG[g] = -1 above it).
   if (CTON && left <= 11) {
+    if (CPG[g] < 0) {
+      CPG[g] = CPG[0];
+      for (int i = 0; i < g; i++) CPG[g] = CPM[CPG[g]][SOL[i]];
+    }
     for (int i = 0; i < n; i++) v[i] = CPC[CPM[CPG[g]][ms[i]]];
     for (int i = 0; i < n; i++) v[i] = CT[(v[i] >> 4) * NTW + TWC[TWM[p[2]][ms[i]]][v[i] & 15]];
     for (int i = k = 0; i < n; i++) if (v[i] < left) ms[k] = ms[i], ci[k++] = ci[i];
@@ -393,7 +398,7 @@ static int dfs(int g, int last) {
   }
   for (int i = 0; i < n; i++) {
     int m = ms[i], *c = CO[g + 1];
-    CPG[g + 1] = CPM[CPG[g]][m];
+    CPG[g + 1] = left <= 11 ? CPM[CPG[g]][m] : -1;
     // Carrying a search on: skip the children before the path to the node it stopped at.
     if (g < RES) {
       if (m < RP[g]) continue;
