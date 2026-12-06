@@ -476,6 +476,7 @@ static void premoves(const Cube *y, u8 *q, int n, int k, int side) {
 
 static char KS[54];
 static int KB = -1; // the views in VW are those of cube KS, with tails of up to KB moves
+int TSK = 1;
 int KEEP = 2; // when the level reaches NT - KEEP, only the plain view of the cube runs (it alone completes the search)
 
 
@@ -509,6 +510,11 @@ int solve(const char *s, long long limit, int nt) {
       if (hm > NT - QK) continue;
       for (PA = lv == l0 && i == i0 ? a0 : 0; PA < 3; PA++) {
         if (CV->h[PA] > PL || (i == 0 && PA && lv >= NT - KEEP)) continue;
+        // A tail whose first move is in this axis's G1 only repeats the shorter tail, whose phase 2 takes that move.
+        if (TSK && QK) {
+          int x = MMAP[PA][CV->q[0]];
+          if (x / 3 % 3 == 0 || x % 3 == 1) continue;
+        }
         for (int j = 0; j < 9; j++) CO[0][j] = CV->co[j];
         CPG[0] = rank(CV->y.cp, 8);
         for (int a = 0; a < 3; a++) HB[0][a] = CV->h[a];
