@@ -279,7 +279,7 @@ void init(void) {
 // in exactly PL moves; the phase-1 distance in all three axes bounds the whole remaining length, so running every
 // level (premoves plus phase-1 moves) up to NT completes the search, and each solution found lowers NT.
 static Cube START[2];
-static int PA, PL, NT, BESTN, QK, NV, KMAX = 3;
+static int PA, PL, NT, BESTN, QK, NV, KMAX = 4;
 static int SOL[32], P2S[32], BEST[32], MINV[3][18];
 static long long NODES, LIMIT;
 static int CO[32][9], HB[32][3], HV[32][18][3], CPG[32], CTL = 9;
@@ -290,7 +290,7 @@ int RS[40];
 static int RES = -1;
 #define RP (RS + 4)
 typedef struct { Cube y; int co[9], h[3]; u8 q[4], k, side; } View;
-#define MAXV 8000
+#define MAXV 100000 // 2 sides x premove tails of up to 4 moves: 94,484 views
 static View VW[MAXV];
 static const View *CV;
 static int INVM(int m) { return 3 * (m / 3) + 2 - m % 3; }
